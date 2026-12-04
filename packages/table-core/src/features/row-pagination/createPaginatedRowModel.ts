@@ -1,6 +1,9 @@
 import { tableMemo } from '../../utils'
 import { expandRowModel } from '../../core/featureStubs'
-import { getDefaultPaginationState } from './rowPaginationFeature.utils'
+import {
+  getDefaultPaginationState,
+  table_autoResetPageIndexWhenOutOfRange,
+} from './rowPaginationFeature.utils'
 import type { TableFeatures } from '../../types/TableFeatures'
 import type { RowModel } from '../../core/row-models/coreRowModelsFeature.types'
 import type { Table, Table_Internal } from '../../types/Table'
@@ -30,6 +33,12 @@ export function createPaginatedRowModel<
           : undefined,
       ],
       fn: () => _createPaginatedRowModel(table),
+      // Runs after every slice recomputation, including the first one, so a
+      // URL/external page index that is out of range for the current row set
+      // is corrected to the first page instead of rendering an empty slice.
+      // The action itself only resets invalid indexes, so in-range navigation
+      // and valid deep links are unaffected.
+      onAfterUpdate: () => table_autoResetPageIndexWhenOutOfRange(table),
     })
   }
 }

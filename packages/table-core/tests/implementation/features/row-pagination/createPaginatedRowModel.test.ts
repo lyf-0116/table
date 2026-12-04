@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   constructTable,
   createColumnHelper,
@@ -8,6 +8,7 @@ import {
   rowPaginationFeature,
 } from '../../../../src'
 import { testFeatures } from '../../../fixtures/features'
+import { getUpdaterResult } from '../../../helpers/testUtils'
 import type { ColumnDef } from '../../../../src'
 
 type Person = {
@@ -44,6 +45,9 @@ function createTable(options?: {
   pageSize?: number
   paginateExpandedRows?: boolean
   manualPagination?: boolean
+  autoResetPageIndex?: boolean
+  pageCount?: number
+  onPaginationChange?: (...args: Array<any>) => void
 }) {
   const columnHelper = createColumnHelper<typeof features, Person>()
   const columns: Array<ColumnDef<typeof features, Person, any>> = [
@@ -64,6 +68,15 @@ function createTable(options?: {
     ...(options?.manualPagination !== undefined
       ? { manualPagination: options.manualPagination }
       : {}),
+    ...(options?.autoResetPageIndex !== undefined
+      ? { autoResetPageIndex: options.autoResetPageIndex }
+      : {}),
+    ...(options?.pageCount !== undefined
+      ? { pageCount: options.pageCount }
+      : {}),
+    ...(options?.onPaginationChange
+      ? { onPaginationChange: options.onPaginationChange }
+      : {}),
     initialState: {
       pagination: {
         pageIndex: options?.pageIndex ?? 0,
@@ -72,6 +85,8 @@ function createTable(options?: {
     },
   })
 }
+
+const flushMicrotasks = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('createPaginatedRowModel', () => {
   describe('slice math', () => {
@@ -308,6 +323,127 @@ describe('createPaginatedRowModel', () => {
         '1',
         '2',
       ])
+    })
+  })
+
+  describe('out-of-range initial page auto-return', () => {
+    it('corrects a URL-style pageIndex beyond the range on the first pipeline pass', async () => {
+      // 5 rows at pageSize 2 give 3 pages; a seeded pageIndex of 5 (for
+      // example from ?page=5) is out of range. The synchronous first slice
+      // is intentionally empty (the row model stays a pure slice), then the
+      // paginated model's onAfterUpdate returns the state to page 0.
+      const table = createTable({
+        data: makeFlatData(5),
+        pageSize: 2,
+        pageIndex: 5,
+      })
+
+      expect(table.getPaginatedRowModel().rows).toEqual([])
+      expect(table.atoms.pagination.get().pageIndex).toBe(5)
+
+      await flushMicrotasks()
+      await flushMicrotasks()
+
+      expect(table.atoms.pagination.get().pageIndex).toBe(0)
+      expect(table.getPaginatedRowModel().rows.map((row) => row.id)).toEqual([
+        '0',
+        '1',
+      ])
+    })
+
+    it('routes the first-frame correction through onPaginationChange once', async () => {
+      const onPaginationChange = vi.fn()
+      const table = createTable({
+        data: makeFlatData(3),
+        pageSize: 10,
+        pageIndex: 5,
+        onPaginationChange,
+      })
+
+      table.getPaginatedRowModel()
+      await flushMicrotasks()
+
+      expect(onPaginationChange).toHaveBeenCalledTimes(1)
+      expect(
+        getUpdaterResult(onPaginationChange, { pageIndex: 5, pageSize: 10 }),
+      ).toEqual({ pageIndex: 0, pageSize: 10 })
+    })
+
+    it('leaves a valid deep-linked initial page untouched', async () => {
+      const table = createTable({
+        data: makeFlatData(5),
+        pageSize: 2,
+        pageIndex: 2,
+      })
+
+      // Page 2 is the last (partial) page: only row id '4'.
+      expect(table.getPaginatedRowModel().rows.map((row) => row.id)).toEqual([
+        '4',
+      ])
+
+      await flushMicrotasks()
+      await flushMicrotasks()
+
+      expect(table.atoms.pagination.get().pageIndex).toBe(2)
+      expect(table.getPaginatedRowModel().rows.map((row) => row.id)).toEqual([
+        '4',
+      ])
+    })
+
+    it('does not snap back after navigating to a page inside the range', async () => {
+      const table = createTable({
+        data: makeFlatData(5),
+        pageSize: 2,
+        pageIndex: 0,
+      })
+
+      table.getPaginatedRowModel()
+      await flushMicrotasks()
+
+      table.setPageIndex(1)
+      expect(table.getPaginatedRowModel().rows.map((row) => row.id)).toEqual([
+        '2',
+        '3',
+      ])
+
+      await flushMicrotasks()
+      await flushMicrotasks()
+
+      expect(table.atoms.pagination.get().pageIndex).toBe(1)
+      expect(table.getPaginatedRowModel().rows.map((row) => row.id)).toEqual([
+        '2',
+        '3',
+      ])
+    })
+
+    it('does not correct an out-of-range page when autoResetPageIndex is false', async () => {
+      const table = createTable({
+        data: makeFlatData(5),
+        pageSize: 2,
+        pageIndex: 5,
+        autoResetPageIndex: false,
+      })
+
+      table.getPaginatedRowModel()
+      await flushMicrotasks()
+      await flushMicrotasks()
+
+      expect(table.atoms.pagination.get().pageIndex).toBe(5)
+      expect(table.getPaginatedRowModel().rows).toEqual([])
+    })
+
+    it('leaves the page to the owner when the page count is unknown (-1)', async () => {
+      const table = createTable({
+        data: makeFlatData(5),
+        pageSize: 2,
+        pageIndex: 5,
+        pageCount: -1,
+      })
+
+      table.getPaginatedRowModel()
+      await flushMicrotasks()
+
+      expect(table.atoms.pagination.get().pageIndex).toBe(5)
     })
   })
 })

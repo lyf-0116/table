@@ -8,6 +8,23 @@ const defaultPageIndex = 0
 const defaultPageSize = 10
 
 /**
+ * Whether automatic page-index resets are enabled for the table.
+ *
+ * `autoResetAll` wins when explicitly set, then `autoResetPageIndex`, and
+ * client-side pagination opts in by default while manual pagination opts out.
+ */
+function shouldAutoResetPageIndex<
+  TFeatures extends TableFeatures,
+  TData extends RowData,
+>(table: Table_Internal<TFeatures, TData>): boolean {
+  return (
+    table.options.autoResetAll ??
+    table.options.autoResetPageIndex ??
+    !table.options.manualPagination
+  )
+}
+
+/**
  * Creates the default pagination state used by the pagination feature.
  *
  * The feature default starts at the first page with a page size of 10. Reset
@@ -41,11 +58,7 @@ export function table_autoResetPageIndex<
   TFeatures extends TableFeatures,
   TData extends RowData,
 >(table: Table_Internal<TFeatures, TData>) {
-  if (
-    table.options.autoResetAll ??
-    table.options.autoResetPageIndex ??
-    !table.options.manualPagination
-  ) {
+  if (shouldAutoResetPageIndex(table)) {
     // Auto resets are fire-and-forget, so skip the reset entirely when
     // already on the default page. Routing a no-op through the pagination
     // handler would still run user `onPaginationChange` side effects (such
@@ -55,6 +68,58 @@ export function table_autoResetPageIndex<
     if (currentPageIndex === defaultPageIndex) return
     table_resetPageIndex(table, true)
   }
+}
+
+/**
+ * Returns to the first page only when the current page index is outside the
+ * range of rows currently available to the pagination stage.
+ *
+ * The paginated row model is the final pipeline stage and has just sliced the
+ * current filtered/sorted/grouped/expanded row set when its `onAfterUpdate`
+ * hook runs (the hook is deferred by `tableMemo`), so the effective page count
+ * is readable from the cached pre-paginated model. This corrects an initial
+ * page seeded from a URL or external state that no longer exists after data
+ * filtering — the first computation is not skipped here, unlike the
+ * change-driven hooks on the upstream row models.
+ *
+ * Valid indexes are left untouched, so deep-linked pages and ordinary
+ * navigation never snap back. Unknown page counts (`-1` or non-finite, such as
+ * manual pagination with an unknown server page count) are owned by the caller
+ * and do not trigger a reset.
+ *
+ * @example
+ * ```ts
+ * table_autoResetPageIndexWhenOutOfRange(table)
+ * ```
+ */
+export function table_autoResetPageIndexWhenOutOfRange<
+  TFeatures extends TableFeatures,
+  TData extends RowData,
+>(table: Table_Internal<TFeatures, TData>) {
+  if (!shouldAutoResetPageIndex(table)) return
+
+  const currentPageIndex =
+    table.atoms.pagination?.get()?.pageIndex ?? defaultPageIndex
+
+  // The default page is always valid; this also avoids routing a no-op
+  // through `onPaginationChange` (and its refetch/URL side effects).
+  if (currentPageIndex === defaultPageIndex) return
+
+  const pageCount = table_getPageCount(table)
+
+  // A negative (`-1` means unknown) or non-finite count gives no trustworthy
+  // upper bound; leave the page under the owner's control.
+  if (!Number.isFinite(pageCount) || pageCount < 0) return
+
+  const maxPageIndex = pageCount > 0 ? pageCount - 1 : -1
+  const isInRange =
+    Number.isInteger(currentPageIndex) &&
+    currentPageIndex >= 0 &&
+    currentPageIndex <= maxPageIndex
+
+  if (isInRange) return
+
+  table_resetPageIndex(table, true)
 }
 
 /**

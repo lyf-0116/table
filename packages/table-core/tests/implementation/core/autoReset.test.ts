@@ -559,3 +559,71 @@ describe('first-run guard', () => {
     expect(table.atoms.pagination.get().pageIndex).toBe(0)
   })
 })
+
+describe('URL-driven out-of-range page after filtering', () => {
+  // Mirrors the reported table page: the page index comes from the URL
+  // (seeded as initial pagination state) while a column filter leaves only a
+  // single page of rows. The filtered stage's first-run guard suppresses its
+  // own reset, so the pagination stage's range guard must repair the page on
+  // the initial pipeline pass.
+  function makeFilteredUrlTable() {
+    return constructTable<typeof features, Person>({
+      features,
+      columns: [
+        { accessorKey: 'name', id: 'name' },
+        { accessorKey: 'group', id: 'group', filterFn: 'equalsString' },
+      ],
+      data: makeData(),
+      getSubRows: (row) => row.subRows,
+      initialState: {
+        pagination: { pageIndex: 5, pageSize: 10 },
+        columnFilters: [{ id: 'group', value: 'even' }],
+      },
+    })
+  }
+
+  it('renders the filtered first page and moves pageIndex back to 0 on the first pass', async () => {
+    const table = makeFilteredUrlTable()
+
+    // The synchronous first slice is empty because page 5 is past the only
+    // filtered page (the slice itself stays a pure, unclamped slice).
+    const firstModel = table.getRowModel()
+    expect(firstModel.rows.map((row) => row.id)).toEqual([])
+    expect(table.atoms.pagination.get().pageIndex).toBe(5)
+
+    await flushMicrotasks()
+    await flushMicrotasks()
+
+    expect(table.atoms.pagination.get().pageIndex).toBe(0)
+
+    const correctedModel = table.getRowModel()
+    // makeData() indexes even group rows at original indexes 0, 2, 4.
+    expect(correctedModel.rows.map((row) => row.id)).toEqual(['0', '2', '4'])
+    expect(correctedModel.rows).toHaveLength(3)
+  })
+
+  it('does not fire the upstream filtered reset on the initial pass', async () => {
+    const onPaginationChange = vi.fn()
+    const table = constructTable<typeof features, Person>({
+      features,
+      columns: [
+        { accessorKey: 'group', id: 'group', filterFn: 'equalsString' },
+      ],
+      data: makeData(),
+      initialState: {
+        pagination: { pageIndex: 5, pageSize: 10 },
+        columnFilters: [{ id: 'group', value: 'even' }],
+      },
+      // A spy-only handler keeps the base atom at the seeded page so the
+      // number of first-pass dispatches is observable.
+      onPaginationChange,
+    })
+
+    table.getRowModel()
+    await flushMicrotasks()
+
+    // Only the pagination stage's range correction dispatches on the first
+    // pass; the filtered/sorted/grouped/core hooks are all first-run guarded.
+    expect(onPaginationChange).toHaveBeenCalledTimes(1)
+  })
+})
