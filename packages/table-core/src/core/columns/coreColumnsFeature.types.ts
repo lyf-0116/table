@@ -37,6 +37,16 @@ export interface Column_CoreProperties<
    */
   parent?: Column<TFeatures, TData, TValue>
   /**
+   * Monotonic version of the resolved `columnDef` carried by this instance.
+   *
+   * The instance is reused across renders when column identity is stable, so
+   * row-level caches pair the version with the column reference to detect
+   * def-only updates (such as a new aggregation or accessor template).
+   *
+   * @internal
+   */
+  _version: number
+  /**
    * Reference to the parent table instance.
    */
   table: Table_Internal<TFeatures, TData>

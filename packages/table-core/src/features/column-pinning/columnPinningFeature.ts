@@ -254,7 +254,7 @@ export const columnPinningFeature: TableFeature = {
       table_getStartLeafColumns: {
         fn: () => table_getStartLeafColumns(table),
         memoDeps: () => [
-          table.options.columns,
+          table.getAllColumns(),
           table.atoms.columnPinning?.get(),
           table.atoms.columnOrder?.get(),
           table.atoms.grouping?.get(),
@@ -264,7 +264,7 @@ export const columnPinningFeature: TableFeature = {
       table_getEndLeafColumns: {
         fn: () => table_getEndLeafColumns(table),
         memoDeps: () => [
-          table.options.columns,
+          table.getAllColumns(),
           table.atoms.columnPinning?.get(),
           table.atoms.columnOrder?.get(),
           table.atoms.grouping?.get(),
@@ -274,7 +274,7 @@ export const columnPinningFeature: TableFeature = {
       table_getCenterLeafColumns: {
         fn: () => table_getCenterLeafColumns(table),
         memoDeps: () => [
-          table.options.columns,
+          table.getAllColumns(),
           table.atoms.columnPinning?.get(),
           table.atoms.columnOrder?.get(),
           table.atoms.grouping?.get(),
@@ -289,7 +289,7 @@ export const columnPinningFeature: TableFeature = {
       table_getStartVisibleLeafColumns: {
         fn: () => table_getStartVisibleLeafColumns(table),
         memoDeps: () => [
-          table.options.columns,
+          table.getAllColumns(),
           table.atoms.columnPinning?.get(),
           table.atoms.columnVisibility?.get(),
           table.atoms.columnOrder?.get(),
@@ -300,7 +300,7 @@ export const columnPinningFeature: TableFeature = {
       table_getCenterVisibleLeafColumns: {
         fn: () => table_getCenterVisibleLeafColumns(table),
         memoDeps: () => [
-          table.options.columns,
+          table.getAllColumns(),
           table.atoms.columnPinning?.get(),
           table.atoms.columnVisibility?.get(),
           table.atoms.columnOrder?.get(),
@@ -311,7 +311,7 @@ export const columnPinningFeature: TableFeature = {
       table_getEndVisibleLeafColumns: {
         fn: () => table_getEndVisibleLeafColumns(table),
         memoDeps: () => [
-          table.options.columns,
+          table.getAllColumns(),
           table.atoms.columnPinning?.get(),
           table.atoms.columnVisibility?.get(),
           table.atoms.columnOrder?.get(),

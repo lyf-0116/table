@@ -286,9 +286,23 @@ export interface Cell_RowAggregation {
 }
 
 /** Internal per-row cache used while grouped aggregates are evaluated. */
-export interface Row_RowAggregation {
+export interface Row_RowAggregation<
+  TFeatures extends TableFeatures = TableFeatures,
+  TData extends RowData = RowData,
+> {
   /** Cached aggregate results keyed by column id; created lazily on grouped rows. */
   _aggregationValuesCache?: Record<string, unknown>
+  /**
+   * Records the column instance that produced each aggregate cache entry.
+   * A replaced column invalidates the cached aggregate even when the id
+   * stays the same.
+   *
+   * @internal
+   */
+  _aggregationValuesCacheColumns?: Record<
+    string,
+    { column: Column<TFeatures, TData>; version: number }
+  >
 }
 
 /** Table APIs installed by `rowAggregationFeature`. */

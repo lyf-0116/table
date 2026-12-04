@@ -6,6 +6,23 @@ import type { RowData } from '../../types/type-utils'
 import type { TableFeatures } from '../../types/TableFeatures'
 import type { Row } from '../../types/Row'
 import type { Cell } from '../../types/Cell'
+import type { Column } from '../../types/Column'
+
+/**
+ * Whether a row cache entry was produced by the current version of the
+ * column. The version increments whenever a reused column adopts a new def,
+ * so def-only swaps invalidate cached values without replacing the instance.
+ */
+function isCacheOwnerCurrent<
+  TFeatures extends TableFeatures,
+  TData extends RowData,
+>(
+  owner:
+    { column: Column<TFeatures, TData, unknown>; version: number } | undefined,
+  column: Column<TFeatures, TData, unknown>,
+): boolean {
+  return !!owner && owner.column === column && owner.version === column._version
+}
 
 /**
  * Returns this row's zero-based position in the current pre-pagination row
@@ -64,17 +81,29 @@ export function row_getValue<
   TFeatures extends TableFeatures,
   TData extends RowData,
 >(row: Row<TFeatures, TData>, columnId: string) {
-  if (hasOwn(row._valuesCache, columnId)) {
-    return row._valuesCache[columnId]
-  }
-
+  // Resolve the current column first: the column tree is rebuilt lazily, so
+  // this read is also the point at which a replaced column becomes visible.
   const column = row.table.getColumn(columnId)
 
   if (!column?.accessorFn) {
     return undefined
   }
 
+  // A cache entry is only valid when the same column instance computed it.
+  // Same-id columns with a new accessor replace the instance, so stale values
+  // cannot survive an accessor swap.
+  if (
+    hasOwn(row._valuesCache, columnId) &&
+    isCacheOwnerCurrent(row._valuesCacheColumns?.[columnId], column)
+  ) {
+    return row._valuesCache[columnId]
+  }
+
   row._valuesCache[columnId] = column.accessorFn(row.original, row.index)
+  ;(row._valuesCacheColumns ??= makeObjectMap())[columnId] = {
+    column,
+    version: column._version,
+  }
 
   return row._valuesCache[columnId]
 }
@@ -94,18 +123,25 @@ export function row_getUniqueValues<
   TFeatures extends TableFeatures,
   TData extends RowData,
 >(row: Row<TFeatures, TData>, columnId: string) {
-  if (hasOwn(row._uniqueValuesCache, columnId)) {
-    return row._uniqueValuesCache[columnId]
-  }
-
   const column = row.table.getColumn(columnId)
 
   if (!column?.accessorFn) {
     return undefined
   }
 
+  if (
+    hasOwn(row._uniqueValuesCache, columnId) &&
+    isCacheOwnerCurrent(row._uniqueValuesCacheColumns?.[columnId], column)
+  ) {
+    return row._uniqueValuesCache[columnId]
+  }
+
   if (!column.columnDef.getUniqueValues) {
     row._uniqueValuesCache[columnId] = [row.getValue(columnId)]
+    ;(row._uniqueValuesCacheColumns ??= makeObjectMap())[columnId] = {
+      column,
+      version: column._version,
+    }
     return row._uniqueValuesCache[columnId]
   }
 
@@ -113,6 +149,10 @@ export function row_getUniqueValues<
     row.original,
     row.index,
   )
+  ;(row._uniqueValuesCacheColumns ??= makeObjectMap())[columnId] = {
+    column,
+    version: column._version,
+  }
 
   return row._uniqueValuesCache[columnId]
 }

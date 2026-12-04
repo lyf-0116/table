@@ -10,6 +10,7 @@ import type {
   ValidateFeatureSlots,
 } from '../../types/TableFeatures'
 import type { CachedRowModels } from '../../types/RowModel'
+import type { Column } from '../../types/Column'
 import type { TableOptions } from '../../types/TableOptions'
 import type { TableState, TableState_All } from '../../types/TableState'
 
@@ -179,6 +180,16 @@ export interface Table_CoreProperties<
    * Prototype cache for Column objects - shared by all columns in this table
    */
   _columnPrototype?: object
+  /**
+   * Column tree produced by the previous `getAllColumns` reconciliation.
+   *
+   * Column instances whose identity still matches the incoming defs are
+   * reused from this tree, so rows and cells keep stable references across
+   * renders that only swap inline `cell`/`header` templates.
+   *
+   * @internal
+   */
+  _columnTree?: Array<Column<TFeatures, TData, unknown>>
   /**
    * The features that are enabled for the table.
    */

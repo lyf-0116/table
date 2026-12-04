@@ -9,39 +9,31 @@ import type {
 import type { Column } from '../../types/Column'
 import type { Column_CoreProperties } from './coreColumnsFeature.types'
 
-/**
- * Creates or retrieves the column prototype for a table.
- * The prototype is cached on the table and shared by all column instances.
- */
-function getColumnPrototype<
-  TFeatures extends TableFeatures,
+export interface ResolvedColumnParts<
   TData extends RowData,
->(table: Table_Internal<TFeatures, TData>): object {
-  if (!table._columnPrototype) {
-    table._columnPrototype = { table }
-    const features = Object.values(table._features)
-    for (let i = 0; i < features.length; i++) {
-      features[i]!.assignColumnPrototype?.(table._columnPrototype, table)
-    }
-  }
-  return table._columnPrototype
+  TValue extends CellData = CellData,
+> {
+  accessorFn: AccessorFn<TData, TValue> | undefined
+  id: string
+  resolvedColumnDef: ColumnDefResolved<{}, TData, TValue>
 }
 
 /**
- * Constructs a column instance from normalized table internals.
+ * Merges the table's default column def with the user def and resolves the
+ * stable column id plus the concrete accessor function.
  *
- * This wires core properties, feature prototype APIs, and instance data used by table rendering and row-model operations.
+ * Accessor keys (including dotted deep keys) are expanded into an accessor
+ * function here so callers can construct or reconcile columns without
+ * repeating the resolution rules.
  */
-export function constructColumn<
+export function resolveColumnParts<
   TFeatures extends TableFeatures,
   TData extends RowData,
   TValue extends CellData = CellData,
 >(
   table: Table_Internal<TFeatures, TData>,
   columnDef: ColumnDef<TFeatures, TData, TValue>,
-  depth: number,
-  parent?: Column<TFeatures, TData, TValue>,
-): Column<TFeatures, TData, TValue> {
+): ResolvedColumnParts<TData, TValue> {
   const defaultColumn = table.getDefaultColumnDef()
 
   const resolvedColumnDef = {
@@ -100,6 +92,50 @@ export function constructColumn<
     throw new Error()
   }
 
+  return {
+    accessorFn,
+    id: `${String(id)}`,
+    resolvedColumnDef,
+  }
+}
+
+/**
+ * Creates or retrieves the column prototype for a table.
+ * The prototype is cached on the table and shared by all column instances.
+ */
+function getColumnPrototype<
+  TFeatures extends TableFeatures,
+  TData extends RowData,
+>(table: Table_Internal<TFeatures, TData>): object {
+  if (!table._columnPrototype) {
+    table._columnPrototype = { table }
+    const features = Object.values(table._features)
+    for (let i = 0; i < features.length; i++) {
+      features[i]!.assignColumnPrototype?.(table._columnPrototype, table)
+    }
+  }
+  return table._columnPrototype
+}
+
+/**
+ * Constructs a column instance from normalized table internals.
+ *
+ * This wires core properties, feature prototype APIs, and instance data used by table rendering and row-model operations.
+ */
+export function constructColumn<
+  TFeatures extends TableFeatures,
+  TData extends RowData,
+  TValue extends CellData = CellData,
+>(
+  table: Table_Internal<TFeatures, TData>,
+  columnDef: ColumnDef<TFeatures, TData, TValue>,
+  depth: number,
+  parent?: Column<TFeatures, TData, TValue>,
+  resolvedParts?: ResolvedColumnParts<TData, TValue>,
+): Column<TFeatures, TData, TValue> {
+  const { accessorFn, id, resolvedColumnDef } =
+    resolvedParts ?? resolveColumnParts(table, columnDef)
+
   // Create column with shared prototype for memory efficiency
   const columnPrototype = getColumnPrototype(table)
   const column = Object.create(columnPrototype) as Column_CoreProperties<
@@ -115,6 +151,7 @@ export function constructColumn<
   column.depth = depth
   column.id = `${String(id)}`
   column.parent = parent
+  column._version = 0
 
   // Initialize instance-specific data for features that need it
   const initFns = table._columnInstanceInitFns

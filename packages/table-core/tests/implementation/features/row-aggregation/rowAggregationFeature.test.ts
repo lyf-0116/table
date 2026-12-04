@@ -659,7 +659,7 @@ describe('aggregation and grouping integration', () => {
     expect(merge.mock.calls[0]![0].subRowResults).toEqual([2, 1])
   })
 
-  it('rebuilds grouped aggregation values when column definitions change', () => {
+  it('recomputes grouped aggregation values when column definitions change', () => {
     const features = testFeatures({
       rowAggregationFeature,
       aggregationFns,
@@ -687,7 +687,10 @@ describe('aggregation and grouping integration', () => {
     table.setOptions((old) => ({ ...old, columns: columns('count') }))
     const countedGroup = table.getGroupedRowModel().rows[0]!
 
-    expect(countedGroup).not.toBe(summedGroup)
+    // The column keeps its identity (same id/accessor), so the grouped row
+    // is reused, but the aggregate must recompute for the new aggregationFn
+    // rather than returning the cached sum.
+    expect(countedGroup).toBe(summedGroup)
     expect(countedGroup.getValue('amount')).toBe(2)
   })
 

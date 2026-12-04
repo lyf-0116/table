@@ -17,11 +17,11 @@ export const coreHeadersFeature: TableFeature = {
     assignPrototypeAPIs('coreHeadersFeature', prototype, table, {
       header_getLeafHeaders: {
         fn: (header) => header_getLeafHeaders(header),
-        memoDeps: (header) => [header.column.table.options.columns],
+        memoDeps: (header) => [header.column.table.getAllColumns()],
       },
       header_getContext: {
         fn: (header) => header_getContext(header),
-        memoDeps: (header) => [header.column.table.options.columns],
+        memoDeps: (header) => [header.column.table.getAllColumns()],
       },
     })
   },
@@ -31,7 +31,7 @@ export const coreHeadersFeature: TableFeature = {
       table_getHeaderGroups: {
         fn: () => table_getHeaderGroups(table),
         memoDeps: () => [
-          table.options.columns,
+          table.getAllColumns(),
           table.atoms.columnOrder?.get(),
           table.atoms.grouping?.get(),
           table.atoms.columnPinning?.get(),

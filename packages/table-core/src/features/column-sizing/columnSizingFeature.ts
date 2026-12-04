@@ -48,7 +48,7 @@ export const columnSizingFeature: TableFeature = {
       column_getSize: {
         fn: (column) => column_getSize(column),
         memoDeps: (column) => [
-          table.options.columns,
+          table.getAllColumns(),
           table.atoms.columnSizing?.get()?.[column.id], // just this column's size state
         ],
       },
@@ -71,7 +71,7 @@ export const columnSizingFeature: TableFeature = {
       header_getSize: {
         fn: (header) => header_getSize(header),
         memoDeps: (header) => [
-          table.options.columns,
+          table.getAllColumns(),
           header.column.columns.length > 0
             ? table.atoms.columnSizing?.get() // must be all columns (sum child columns)
             : table.atoms.columnSizing?.get()?.[header.column.id], // can just check its associated column size state
@@ -80,7 +80,7 @@ export const columnSizingFeature: TableFeature = {
       header_getStart: {
         fn: (header) => header_getStart(header),
         memoDeps: () => [
-          table.options.columns,
+          table.getAllColumns(),
           table.atoms.columnSizing?.get(),
           table.atoms.columnOrder?.get(),
           table.atoms.columnPinning?.get(),
@@ -97,7 +97,7 @@ export const columnSizingFeature: TableFeature = {
       table_getColumnOffsets: {
         fn: () => table_getColumnOffsets(table),
         memoDeps: () => [
-          table.options.columns,
+          table.getAllColumns(),
           table.atoms.columnSizing?.get(),
           table.atoms.columnOrder?.get(),
           table.atoms.columnPinning?.get(),

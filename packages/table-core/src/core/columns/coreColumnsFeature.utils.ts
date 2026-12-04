@@ -1,6 +1,6 @@
 import { makeObjectMap } from '../../utils'
 import { orderLeafColumns } from '../featureStubs'
-import { constructColumn } from './constructColumn'
+import { constructColumn, resolveColumnParts } from './constructColumn'
 import type { Table_Internal } from '../../types/Table'
 import type { CellData, RowData } from '../../types/type-utils'
 import type { TableFeatures } from '../../types/TableFeatures'
@@ -10,6 +10,237 @@ import type {
   GroupColumnDef,
 } from '../../types/ColumnDef'
 import type { Column } from '../../types/Column'
+
+/**
+ * Decides whether two resolved accessors describe the same value source.
+ *
+ * Accessor keys compare by value; accessor functions compare by reference.
+ * Switching between the two accessor kinds, or replacing an accessor function,
+ * means cached row values were computed by a different accessor and must be
+ * discarded, so the column is treated as a new instance.
+ */
+function isSameAccessor<TFeatures extends TableFeatures, TData extends RowData>(
+  previous: Column<TFeatures, TData, unknown>,
+  nextAccessorKey: unknown,
+  nextAccessorFn: unknown,
+): boolean {
+  const previousDef = previous.columnDef as ColumnDefResolved<{}, TData>
+
+  if (nextAccessorKey !== undefined) {
+    return (
+      previousDef.accessorKey !== undefined &&
+      previousDef.accessorKey === nextAccessorKey
+    )
+  }
+
+  if (nextAccessorFn !== undefined) {
+    return (
+      previousDef.accessorKey === undefined &&
+      previous.accessorFn === nextAccessorFn
+    )
+  }
+
+  return (
+    previousDef.accessorKey === undefined && previous.accessorFn === undefined
+  )
+}
+
+/**
+ * Determines whether an incoming def resolves to the same column instance.
+ *
+ * Identity requires the same id, the same depth, and the same accessor.
+ * Inline `cell`/`header`/`footer` templates change on every render and are
+ * deliberately ignored: matching columns are updated in place instead of
+ * being rebuilt, keeping rows, cells, and per-column memos stable.
+ */
+function isSameColumn<TFeatures extends TableFeatures, TData extends RowData>(
+  previous: Column<TFeatures, TData, unknown>,
+  nextId: string,
+  depth: number,
+  nextAccessorKey: unknown,
+  nextAccessorFn: unknown,
+): boolean {
+  return (
+    previous.id === nextId &&
+    previous.depth === depth &&
+    isSameAccessor(previous, nextAccessorKey, nextAccessorFn)
+  )
+}
+
+type ReconcileResult<TFeatures extends TableFeatures, TData extends RowData> = {
+  columns: Array<Column<TFeatures, TData, unknown>>
+  /**
+   * Whether any column instance was replaced, which invalidates header
+   * instances paired with the old tree. Def-only updates on reused columns
+   * do not set this flag.
+   */
+  changed: boolean
+}
+
+/**
+ * Def keys that only describe rendering. Swapping these templates must not
+ * invalidate row value/aggregate caches because they never affect computed
+ * values.
+ */
+const RENDER_ONLY_COLUMN_DEF_KEYS = ['cell', 'header', 'footer'] as const
+
+/**
+ * Whether a reused column's computation-relevant def changed.
+ *
+ * Render-only templates are ignored; every other def field (for example
+ * `aggregationFn`, `getUniqueValues`, or feature options) forces cached
+ * derived values to recompute. The accessor itself is already covered by
+ * column identity, so a match here guarantees an identical accessor.
+ */
+function hasComputationalDefChange<
+  TFeatures extends TableFeatures,
+  TData extends RowData,
+>(
+  previous: ColumnDef<TFeatures, TData, unknown>,
+  next: ColumnDefResolved<{}, TData>,
+): boolean {
+  const keys = new Set([...Object.keys(previous), ...Object.keys(next)])
+
+  for (const key of keys) {
+    if ((RENDER_ONLY_COLUMN_DEF_KEYS as ReadonlyArray<string>).includes(key)) {
+      continue
+    }
+    if (
+      (previous as unknown as Record<string, unknown>)[key] !==
+      (next as unknown as Record<string, unknown>)[key]
+    ) {
+      return true
+    }
+  }
+
+  return false
+}
+
+/**
+ * Drops per-instance memoized state from a reused column.
+ *
+ * The column object survives reconciliation, but lazy `_memo_*` getters and
+ * feature caches (for example resolved aggregation fns) were computed from
+ * the previous `columnDef`. The version only bumps when a computation-relevant
+ * def field changed, so render-only template swaps keep row value caches warm.
+ * Clearing the lazy memos forces recomputation against the adopted def while
+ * keeping the instance, and therefore row/cell identity, stable.
+ */
+function invalidateColumnInstanceState<
+  TFeatures extends TableFeatures,
+  TData extends RowData,
+>(
+  column: Column<TFeatures, TData, unknown>,
+  nextColumnDef: ColumnDefResolved<{}, TData>,
+): void {
+  // Render-only template swaps leave every computed value and per-column
+  // memo valid, so the instance keeps all of its state. A computation-relevant
+  // def change bumps the version (invalidating row/aggregate cache owners) and
+  // clears lazy memos/feature caches derived from the previous def.
+  if (hasComputationalDefChange(column.columnDef, nextColumnDef)) {
+    column._version++
+    const keys = Object.keys(column)
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!
+      if (key.startsWith('_memo_') || key.endsWith('Cache')) {
+        delete (column as unknown as Record<string, unknown>)[key]
+      }
+    }
+  }
+}
+
+function reconcileColumns<
+  TFeatures extends TableFeatures,
+  TData extends RowData,
+>(
+  table: Table_Internal<TFeatures, TData>,
+  columnDefs: ReadonlyArray<ColumnDef<TFeatures, TData, unknown>>,
+  previousColumns: ReadonlyArray<Column<TFeatures, TData, unknown>> | undefined,
+  parent: Column<TFeatures, TData, unknown> | undefined,
+  depth: number,
+): ReconcileResult<TFeatures, TData> {
+  let changed = previousColumns?.length !== columnDefs.length
+  const columns = new Array<Column<TFeatures, TData, unknown>>(
+    columnDefs.length,
+  )
+
+  for (let i = 0; i < columnDefs.length; i++) {
+    if (!(i in columnDefs)) {
+      continue
+    }
+
+    const columnDef = columnDefs[i]!
+    const resolvedParts = resolveColumnParts(table, columnDef)
+    const previous = previousColumns?.[i]
+    const groupingColumnDef = columnDef as GroupColumnDef<
+      TFeatures,
+      TData,
+      unknown
+    >
+    const hasChildDefs = !!groupingColumnDef.columns
+
+    if (
+      previous &&
+      isSameColumn(
+        previous,
+        resolvedParts.id,
+        depth,
+        resolvedParts.resolvedColumnDef.accessorKey,
+        resolvedParts.accessorFn,
+      )
+    ) {
+      const children = hasChildDefs
+        ? reconcileColumns(
+            table,
+            groupingColumnDef.columns!,
+            previous.columns,
+            previous,
+            depth + 1,
+          )
+        : { columns: previous.columns, changed: false }
+
+      if (children.changed) {
+        changed = true
+      }
+
+      // Reuse the instance but adopt the latest def/accessor so header and
+      // cell template swaps take effect without rebuilding the column tree.
+      invalidateColumnInstanceState(previous, resolvedParts.resolvedColumnDef)
+      previous.columnDef = resolvedParts.resolvedColumnDef as ColumnDef<
+        TFeatures,
+        TData,
+        unknown
+      >
+      previous.accessorFn = resolvedParts.accessorFn
+      previous.parent = parent
+      previous.columns = children.columns
+      columns[i] = previous
+      continue
+    }
+
+    changed = true
+    const column = constructColumn(
+      table,
+      columnDef,
+      depth,
+      parent,
+      resolvedParts,
+    )
+
+    column.columns = hasChildDefs
+      ? reconcileColumns(
+          table,
+          groupingColumnDef.columns!,
+          undefined,
+          column,
+          depth + 1,
+        ).columns
+      : []
+    columns[i] = column
+  }
+
+  return { columns, changed }
+}
 
 /**
  * Flattens this column and every descendant column into a single array.
@@ -102,46 +333,15 @@ export function table_getDefaultColumnDef<
   } as Partial<ColumnDef<TFeatures, TData, unknown>>
 }
 
-function constructColumns<
-  TFeatures extends TableFeatures,
-  TData extends RowData,
->(
-  table: Table_Internal<TFeatures, TData>,
-  columnDefs: ReadonlyArray<ColumnDef<TFeatures, TData, unknown>>,
-  parent?: Column<TFeatures, TData, unknown>,
-  depth = 0,
-): Array<Column<TFeatures, TData, unknown>> {
-  const columns = new Array<Column<TFeatures, TData, unknown>>(
-    columnDefs.length,
-  )
-
-  for (let i = 0; i < columnDefs.length; i++) {
-    if (!(i in columnDefs)) {
-      continue
-    }
-
-    const columnDef = columnDefs[i]!
-    const column = constructColumn(table, columnDef, depth, parent)
-    const groupingColumnDef = columnDef as GroupColumnDef<
-      TFeatures,
-      TData,
-      unknown
-    >
-
-    column.columns = groupingColumnDef.columns
-      ? constructColumns(table, groupingColumnDef.columns, column, depth + 1)
-      : []
-    columns[i] = column
-  }
-
-  return columns
-}
-
 /**
  * Normalizes `options.columns` into the table's nested column tree.
  *
- * Each column definition is constructed with its parent and depth, and group
- * column children are recursively constructed.
+ * Columns are reconciled against the previous tree. A column is reused when
+ * its id, depth, and accessor still match, even if inline `cell`/`header`
+ * templates are new references. Replacing an accessor or moving a column to
+ * another depth constructs a fresh instance. When the whole tree keeps the
+ * same instances, the previous array reference is returned so downstream
+ * memos stay idle.
  *
  * @example
  * ```ts
@@ -154,7 +354,21 @@ export function table_getAllColumns<
 >(
   table: Table_Internal<TFeatures, TData>,
 ): Array<Column<TFeatures, TData, unknown>> {
-  return constructColumns(table, table.options.columns)
+  const previousTree = table._columnTree
+  const result = reconcileColumns(
+    table,
+    table.options.columns,
+    previousTree,
+    undefined,
+    0,
+  )
+
+  if (previousTree && !result.changed) {
+    return previousTree
+  }
+
+  table._columnTree = result.columns
+  return result.columns
 }
 
 /**

@@ -24,7 +24,29 @@ export interface Row_CoreProperties<
    */
   _displayIndexCache: number
   _uniqueValuesCache: Record<string, unknown>
+  /**
+   * Records the column instance that produced each entry in
+   * `_uniqueValuesCache`. Entries whose owner no longer matches the current
+   * column are recomputed.
+   *
+   * @internal
+   */
+  _uniqueValuesCacheColumns?: Record<
+    string,
+    { column: Column<TFeatures, TData, unknown>; version: number }
+  >
   _valuesCache: Record<string, unknown>
+  /**
+   * Records the column instance that produced each entry in `_valuesCache`.
+   * A replaced column (new accessor or new tree position) invalidates the
+   * cached value even though the id stays the same.
+   *
+   * @internal
+   */
+  _valuesCacheColumns?: Record<
+    string,
+    { column: Column<TFeatures, TData, unknown>; version: number }
+  >
   /**
    * The depth of the row (if nested or grouped) relative to the root row array.
    */

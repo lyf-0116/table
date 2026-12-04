@@ -135,7 +135,7 @@ function constructHeaderGroup<
       pendingParentHeaders.push(header)
     }
 
-    headerGroup.headers.push(headerToGroup as Header<TFeatures, TData, unknown>)
+    headerGroup.headers.push(headerToGroup)
     headerToGroup.headerGroup = headerGroup
   }
 

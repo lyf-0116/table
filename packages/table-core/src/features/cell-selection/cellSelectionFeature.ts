@@ -138,7 +138,7 @@ export const cellSelectionFeature: TableFeature = {
           table.atoms.columnOrder?.get(),
           table.atoms.columnPinning?.get(),
           table.atoms.grouping?.get(),
-          table.options.columns,
+          table.getAllColumns(),
           table.options.groupedColumnMode,
         ],
       },

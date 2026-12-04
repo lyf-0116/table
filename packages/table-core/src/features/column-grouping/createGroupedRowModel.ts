@@ -40,7 +40,7 @@ export function createGroupedRowModel<
       memoDeps: () => [
         table.atoms.grouping?.get(),
         table.getPreGroupedRowModel(),
-        table.options.columns,
+        table.getAllColumns(),
       ],
       fn: () => _createGroupedRowModel(table),
       onAfterUpdate: () => {
@@ -170,22 +170,30 @@ function _createGroupedRowModel<
             // their inherited grouping values. Columns grouped at deeper
             // levels are still eligible for aggregation here.
             if (groupingIndex !== -1 && groupingIndex <= depth) {
-              if (hasOwn(row._valuesCache, colId)) {
+              const ownerColumn = table.getColumn(colId)
+              const cacheOwner = ownerColumn
+                ? row._valuesCacheColumns?.[colId]
+                : undefined
+              if (
+                hasOwn(row._valuesCache, colId) &&
+                cacheOwner?.column === ownerColumn &&
+                cacheOwner?.version === ownerColumn?._version
+              ) {
                 return row._valuesCache[colId]
               }
 
               if (groupedRows[0]) {
                 row._valuesCache[colId] =
                   groupedRows[0].getValue(colId) ?? undefined
+                if (ownerColumn) {
+                  ;(row._valuesCacheColumns ??= makeObjectMap())[colId] = {
+                    column: ownerColumn,
+                    version: ownerColumn._version,
+                  }
+                }
               }
 
               return row._valuesCache[colId]
-            }
-
-            const aggregationCache = (row as any)._aggregationValuesCache as
-              Record<string, unknown> | undefined
-            if (aggregationCache && hasOwn(aggregationCache, colId)) {
-              return aggregationCache[colId]
             }
 
             // rowAggregationFeature provides the executor, so grouping
@@ -194,6 +202,23 @@ function _createGroupedRowModel<
             const column = table.getColumn(colId) as any
             if (!aggregate || typeof column.getAggregationFns !== 'function') {
               return undefined
+            }
+
+            const aggregationCache = (row as any)._aggregationValuesCache as
+              Record<string, unknown> | undefined
+            // Only reuse an aggregate when the same column instance computed
+            // it; a def-only swap (e.g. a new aggregationFn) keeps the
+            // instance but the grouped row outlives the model memo, so the
+            // owner is tracked explicitly to avoid returning stale results.
+            if (
+              aggregationCache &&
+              hasOwn(aggregationCache, colId) &&
+              (row as any)._aggregationValuesCacheColumns?.[colId]?.column ===
+                column &&
+              (row as any)._aggregationValuesCacheColumns[colId].version ===
+                column._version
+            ) {
+              return aggregationCache[colId]
             }
 
             const cache = ((row as any)._aggregationValuesCache ??=
@@ -205,6 +230,12 @@ function _createGroupedRowModel<
               rows: groupedRows,
               uniqueRows: true,
             })
+            ;((row as any)._aggregationValuesCacheColumns ??= makeObjectMap())[
+              colId
+            ] = {
+              column,
+              version: column._version,
+            }
             return cache[colId]
           },
         })
