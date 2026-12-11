@@ -1,5 +1,6 @@
 import { table_autoResetPageIndex } from '../features/row-pagination/rowPaginationFeature.utils'
 import { table_autoResetExpanded } from '../features/row-expanding/rowExpandingFeature.utils'
+import { table_autoPruneRowSelection } from '../features/row-selection/rowSelectionFeature.utils'
 import {
   tableWorkerPipeline,
   tableWorkerStageStateDeps,
@@ -268,6 +269,7 @@ function handleResult(
           table_autoResetExpanded(table)
         }
         table_autoResetPageIndex(table)
+        table_autoPruneRowSelection(table)
       }),
     )
   }

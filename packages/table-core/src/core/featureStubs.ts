@@ -21,6 +21,7 @@ import type {
   Table_RowExpanding,
 } from '../features/row-expanding/rowExpandingFeature.types'
 import type { Table_RowPagination } from '../features/row-pagination/rowPaginationFeature.types'
+import type { Table_RowSelection } from '../features/row-selection/rowSelectionFeature.types'
 import type { Table_RowSorting } from '../features/row-sorting/rowSortingFeature.types'
 import type { Cell } from '../types/Cell'
 import type { Column } from '../types/Column'
@@ -266,6 +267,16 @@ export function autoResetCellSelection<
   ;(
     table as Partial<Table_CellSelection<TFeatures, TData>>
   ).autoResetCellSelection?.()
+}
+
+/** Prunes selected rows that are no longer visible, if row selection is registered. */
+export function autoPruneRowSelection<
+  TFeatures extends TableFeatures,
+  TData extends RowData,
+>(table: Table_Internal<TFeatures, TData>): void {
+  ;(
+    table as Partial<Table_RowSelection<TFeatures, TData>>
+  ).autoPruneRowSelection?.()
 }
 
 // Row aggregation

@@ -1,6 +1,7 @@
 import { makeObjectMap, skipFirstRun, tableMemo } from '../../utils'
 import { table_getColumn } from '../../core/columns/coreColumnsFeature.utils'
 import {
+  autoPruneRowSelection,
   autoResetPageIndex,
   getCanGlobalFilter,
   getGlobalFilterFn,
@@ -45,7 +46,10 @@ export function createFilteredRowModel<
         table.atoms.globalFilter?.get(),
       ],
       fn: () => _createFilteredRowModel(table),
-      onAfterUpdate: skipFirstRun(() => autoResetPageIndex(table)),
+      onAfterUpdate: skipFirstRun(() => {
+        autoResetPageIndex(table)
+        autoPruneRowSelection(table)
+      }),
     })
   }
 }

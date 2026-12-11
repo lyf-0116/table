@@ -36,6 +36,15 @@ export interface TableOptions_RowSelection<
   in out TData extends RowData,
 > {
   /**
+   * Automatically removes selected ids whose rows are no longer part of the
+   * visible (pre-pagination) row model after the filtered row model changes,
+   * e.g. when column/global filters or the table data change. Rows deselected
+   * by hand are never re-selected by this pass. Defaults to `true` for
+   * client-side tables and to `false` when `manualFiltering` or
+   * `manualPagination` is set, and note `autoResetAll` overrides this.
+   */
+  autoPruneRowSelection?: boolean
+  /**
    * Enables inclusive row range selection through
    * `row.getToggleSelectedHandler()`. Defaults to `true`.
    */
@@ -136,6 +145,13 @@ export interface Table_RowSelection<
    * @internal
    */
   _lastSelectedRowId: string | null
+  /**
+   * Removes selected ids whose rows are no longer in the visible
+   * (pre-pagination) row model. Honors `autoResetAll`,
+   * `autoPruneRowSelection`, `manualFiltering`, and `manualPagination`.
+   * Called by the filtered row model after its inputs change.
+   */
+  autoPruneRowSelection: () => void
   /**
    * Builds a selected-row model from rows after filtering.
    */

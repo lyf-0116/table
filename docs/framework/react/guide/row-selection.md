@@ -97,6 +97,20 @@ const table = useTable({
 })
 ```
 
+### Pruning Invisible Selected Rows
+
+By default, selected rows that fall out of the filtered row model are automatically removed from the selection. When a column or global filter change (or a data update) makes a selected row invisible, its id is dropped from `rowSelection` instead of lingering as a selection you cannot see. The pass only ever removes ids, so rows you deselected by hand are never re-selected, and selected rows on other pages are kept because pagination does not affect visibility.
+
+This behavior is automatically disabled when `manualFiltering` or `manualPagination` is `true`, where rows outside the current client-side model may legitimately stay selected. It can be overridden explicitly with the `autoPruneRowSelection` table option, or through the global `autoResetAll` option.
+
+```ts
+const table = useTable({
+  features,
+  //...
+  autoPruneRowSelection: false, // keep selections for filtered-out rows
+})
+```
+
 ### Useful Row Ids
 
 By default, the row id for each row is simply the `row.index`. If you are using row selection features, you most likely want to use a more useful row identifier, since the row selection state is keyed by row id. You can use the `getRowId` table option to specify a function that returns a unique row id for each row.

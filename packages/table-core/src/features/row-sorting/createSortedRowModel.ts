@@ -10,8 +10,8 @@ import type { TableFeatures } from '../../types/TableFeatures'
 import type { RowModel } from '../../core/row-models/coreRowModelsFeature.types'
 import type { Table, Table_Internal } from '../../types/Table'
 import type { Row } from '../../types/Row'
-import type { SortFn } from './rowSortingFeature.types'
-import type { RowData } from '../../types/type-utils'
+import type { CreatedSortFn, SortFn } from './rowSortingFeature.types'
+import type { RowData, TransformDataValueFn } from '../../types/type-utils'
 
 /**
  * Creates a memoized sorted row model factory.
@@ -68,13 +68,24 @@ function _createSortedRowModel<
     return preSortedRowModel
   }
 
-  const resolvedSorting: Array<{
-    id: string
-    desc?: boolean
-    sortUndefined?: false | -1 | 1 | 'first' | 'last'
-    invertSorting?: boolean
-    sortFn: SortFn<TFeatures, TData>
-  }> = []
+  // Resolve each active sort into parallel arrays once per model build. The
+  // comparator then runs over precomputed per-row values instead of calling
+  // `row.getValue` (and `resolveDataValue` normalizers) once per comparison,
+  // which is what makes large multi-column sorts affordable.
+  const sortIds: Array<string> = []
+  const sortDirections: Array<number> = []
+  const sortUndefineds: Array<false | -1 | 1 | 'first' | 'last' | undefined> =
+    []
+  // Column accessors hoisted out of the per-row loop; reading values through
+  // `row.getValue` would pay a memoized `table.getColumn` dispatch per row.
+  const sortAccessorFns: Array<
+    Column_Internal<TFeatures, TData>['accessorFn'] | undefined
+  > = []
+  // Created sort fns (all built-ins) expose a value-level comparator through
+  // `sort`; plain custom fns only accept rows and are called as-is.
+  const valueSortFns: Array<CreatedSortFn<TFeatures, TData>['sort'] | null> = []
+  const rowSortFns: Array<SortFn<TFeatures, TData> | null> = []
+  const valueResolvers: Array<TransformDataValueFn | undefined> = []
 
   for (let i = 0; i < availableSorting.length; i++) {
     const sortEntry = availableSorting[i]!
@@ -84,65 +95,27 @@ function _createSortedRowModel<
       continue
     }
 
-    resolvedSorting.push({
-      id: sortEntry.id,
-      desc: sortEntry.desc,
-      sortUndefined: column.columnDef.sortUndefined,
-      invertSorting: column.columnDef.invertSorting,
-      sortFn: column_getSortFn(column),
-    })
+    const sortFn = column_getSortFn(column) as CreatedSortFn<TFeatures, TData> &
+      SortFn<TFeatures, TData>
+    const valueSortFn = typeof sortFn.sort === 'function' ? sortFn.sort : null
+
+    sortIds.push(sortEntry.id)
+    // Fold desc and invertSorting into a single sign multiplier.
+    sortDirections.push(
+      (sortEntry.desc ? -1 : 1) * (column.columnDef.invertSorting ? -1 : 1),
+    )
+    sortUndefineds.push(column.columnDef.sortUndefined)
+    sortAccessorFns.push(column.accessorFn)
+    valueSortFns.push(valueSortFn)
+    rowSortFns.push(valueSortFn ? null : sortFn)
+    valueResolvers.push(valueSortFn ? sortFn.resolveDataValue : undefined)
   }
 
-  const compareRows = (
-    rowA: Row<TFeatures, TData>,
-    rowB: Row<TFeatures, TData>,
-  ) => {
-    for (let i = 0; i < resolvedSorting.length; i++) {
-      const sortEntry = resolvedSorting[i]!
-      const sortUndefined = sortEntry.sortUndefined
-      const isDesc = sortEntry.desc
-
-      let sortInt = 0
-
-      // All sorting ints should always return in ascending order
-      if (sortUndefined) {
-        const aValue = rowA.getValue(sortEntry.id)
-        const bValue = rowB.getValue(sortEntry.id)
-
-        const aUndefined = aValue === undefined
-        const bUndefined = bValue === undefined
-
-        if (aUndefined && bUndefined) {
-          continue
-        }
-
-        if (aUndefined || bUndefined) {
-          if (sortUndefined === 'first') return aUndefined ? -1 : 1
-          if (sortUndefined === 'last') return aUndefined ? 1 : -1
-          sortInt = aUndefined ? sortUndefined : -sortUndefined
-        }
-      }
-
-      if (sortInt === 0) {
-        sortInt = sortEntry.sortFn(rowA, rowB, sortEntry.id)
-      }
-
-      // If sorting is non-zero, take care of desc and inversion
-      if (sortInt !== 0) {
-        if (isDesc) {
-          sortInt *= -1
-        }
-
-        if (sortEntry.invertSorting) {
-          sortInt *= -1
-        }
-
-        return sortInt
-      }
-    }
-
-    return rowA.index - rowB.index
+  if (!sortIds.length) {
+    return preSortedRowModel
   }
+
+  const sortCount = sortIds.length
 
   const sortData = (
     rows: Array<Row<TFeatures, TData>>,
@@ -150,18 +123,130 @@ function _createSortedRowModel<
     rows: Array<Row<TFeatures, TData>>
     changed: boolean
   } => {
-    const sortedData = rows.slice()
+    const rowCount = rows.length
 
-    sortedData.sort(compareRows)
+    // Precompute each sort column's raw values once per row. Columns with a
+    // value-level comparator also get their resolved (normalized) values
+    // computed once, instead of on every comparison.
+    const rawValues: Array<Array<unknown> | null> = new Array(sortCount)
+    const resolvedValues: Array<Array<unknown> | null> = new Array(sortCount)
+    for (let s = 0; s < sortCount; s++) {
+      const valueSortFn = valueSortFns[s]
+      if (!valueSortFn && !sortUndefineds[s]) {
+        rawValues[s] = null
+        resolvedValues[s] = null
+        continue
+      }
+      const columnId = sortIds[s]!
+      const accessorFn = sortAccessorFns[s]
+      const values: Array<unknown> = new Array(rowCount)
+      if (!accessorFn) {
+        // Display columns have no accessor; row_getValue returns undefined
+        // without caching.
+        values.fill(undefined)
+      } else {
+        for (let i = 0; i < rowCount; i++) {
+          const row = rows[i]!
+          // Mirror row_getValue's cache semantics with the column lookup
+          // hoisted out of the loop. `_valuesCache` is null-prototype, so
+          // `in` is a safe own-key check.
+          const valuesCache = row._valuesCache
+          if (columnId in valuesCache) {
+            values[i] = valuesCache[columnId]
+          } else {
+            const value = accessorFn(row.original, row.index)
+            valuesCache[columnId] = value
+            values[i] = value
+          }
+        }
+      }
+      rawValues[s] = values
+      if (valueSortFn) {
+        const resolveDataValue = valueResolvers[s]
+        if (resolveDataValue) {
+          const resolved: Array<unknown> = new Array(rowCount)
+          for (let i = 0; i < rowCount; i++) {
+            resolved[i] = resolveDataValue(values[i])
+          }
+          resolvedValues[s] = resolved
+        } else {
+          resolvedValues[s] = values
+        }
+      } else {
+        resolvedValues[s] = null
+      }
+    }
+
+    const compareRowIndexes = (indexA: number, indexB: number) => {
+      for (let s = 0; s < sortCount; s++) {
+        const sortUndefined = sortUndefineds[s]
+
+        let sortInt = 0
+
+        // All sorting ints should always return in ascending order
+        if (sortUndefined) {
+          const raw = rawValues[s]!
+          const aUndefined = raw[indexA] === undefined
+          const bUndefined = raw[indexB] === undefined
+
+          if (aUndefined && bUndefined) {
+            continue
+          }
+
+          if (aUndefined || bUndefined) {
+            if (sortUndefined === 'first') return aUndefined ? -1 : 1
+            if (sortUndefined === 'last') return aUndefined ? 1 : -1
+            sortInt = aUndefined ? sortUndefined : -sortUndefined
+          }
+        }
+
+        if (sortInt === 0) {
+          const valueSortFn = valueSortFns[s]
+          if (valueSortFn) {
+            const resolved = resolvedValues[s]!
+            sortInt = valueSortFn(
+              resolved[indexA],
+              resolved[indexB],
+              rows[indexA]!,
+              rows[indexB]!,
+              sortIds[s]!,
+            )
+          } else {
+            sortInt = rowSortFns[s]!(rows[indexA]!, rows[indexB]!, sortIds[s]!)
+          }
+        }
+
+        // If sorting is non-zero, take care of desc and inversion
+        if (sortInt !== 0) {
+          return sortInt * sortDirections[s]!
+        }
+      }
+
+      return rows[indexA]!.index - rows[indexB]!.index
+    }
+
+    // Sort an index permutation and gather rows from it, so the comparator
+    // only ever reads precomputed arrays.
+    const order: Array<number> = new Array(rowCount)
+    for (let i = 0; i < rowCount; i++) {
+      order[i] = i
+    }
+    order.sort(compareRowIndexes)
+
+    const sortedData: Array<Row<TFeatures, TData>> = new Array(rowCount)
     let changed = false
+    for (let i = 0; i < rowCount; i++) {
+      const sourceIndex = order[i]!
+      sortedData[i] = rows[sourceIndex]!
+      if (sourceIndex !== i) {
+        changed = true
+      }
+    }
 
     // If there are sub-rows, sort them. Clone only rows that need mutation
     // (i.e. have subRows) so we don't corrupt the source row model.
-    for (let i = 0; i < sortedData.length; i++) {
+    for (let i = 0; i < rowCount; i++) {
       const row = sortedData[i]!
-      if (row !== rows[i]) {
-        changed = true
-      }
 
       // Take this row's slot before descending, so a parent stays ahead of
       // its own sub-rows in flatRows.

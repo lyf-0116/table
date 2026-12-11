@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  constructSortFn,
   constructTable,
   createSortedRowModel,
   rowSortingFeature,
@@ -584,6 +585,77 @@ describe('createSortedRowModel', () => {
       table.setOptions((prev) => ({ ...prev, manualSorting: true }))
 
       expect(table.getSortedRowModel()).toBe(table.getPreSortedRowModel())
+    })
+  })
+
+  describe('custom sort fns', () => {
+    it('applies created sort fns through their precomputed resolved values', () => {
+      // A constructSortFn custom fn: normalization lives in
+      // resolveDataValue, so the row model can hoist it out of the
+      // comparison loop.
+      const lengthSortFn = constructSortFn({
+        resolveDataValue: (value: string) => value.length,
+        sort: (a: number, b: number) => a - b,
+      })
+      const localColumns: Array<ColumnDef<typeof features, Person, any>> = [
+        { accessorKey: 'firstName', id: 'firstName', sortFn: lengthSortFn },
+        { accessorKey: 'age', id: 'age' },
+      ]
+      const table = constructTable<typeof features, Person>({
+        data,
+        columns: localColumns,
+        features,
+        initialState: { sorting: [{ id: 'firstName', desc: false }] },
+      })
+
+      expect(
+        table.getSortedRowModel().rows.map((row) => row.original.firstName),
+      ).toEqual(['amy', 'bob', 'alice'])
+    })
+
+    it('calls plain custom sort fns with rows on every comparison', () => {
+      // The fuzzy-sort pattern: a plain function reading row state beyond
+      // the sorted column cannot be precomputed and must stay row-based.
+      const byOtherColumn = (rowA: any, rowB: any) =>
+        rowA.getValue('age') - rowB.getValue('age')
+      const localColumns: Array<ColumnDef<typeof features, Person, any>> = [
+        { accessorKey: 'firstName', id: 'firstName', sortFn: byOtherColumn },
+        { accessorKey: 'age', id: 'age' },
+      ]
+      const table = constructTable<typeof features, Person>({
+        data,
+        columns: localColumns,
+        features,
+        initialState: { sorting: [{ id: 'firstName', desc: false }] },
+      })
+
+      expect(
+        table.getSortedRowModel().rows.map((row) => row.original.firstName),
+      ).toEqual(['amy', 'alice', 'bob'])
+    })
+  })
+
+  describe('row identity', () => {
+    it('keeps row and cell instances stable across sort toggles', () => {
+      const table = makeTable([{ id: 'age', desc: false }])
+      const beforeRows = table.getSortedRowModel().rows
+      const trackedRow = beforeRows[0]!
+      const trackedCells = trackedRow.getAllCells()
+
+      // Toggle direction, then clear sorting entirely.
+      table.setSorting([{ id: 'age', desc: true }])
+      const descRows = table.getSortedRowModel().rows
+      table.setSorting([])
+      const clearedRows = table.getSortedRowModel().rows
+
+      // Inline editors key off row/cell identity; re-sorting must not
+      // recreate them or focused inputs lose their in-progress state.
+      for (const row of beforeRows) {
+        expect(descRows).toContain(row)
+        expect(clearedRows).toContain(row)
+      }
+      expect(trackedRow.getAllCells()[0]).toBe(trackedCells[0])
+      expect(table.getRow(trackedRow.id, true)).toBe(trackedRow)
     })
   })
 })

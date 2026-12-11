@@ -85,6 +85,64 @@ export function table_resetRowSelection<
   )
 }
 
+/**
+ * Drops selected ids whose rows are no longer part of the visible
+ * (pre-pagination) row model.
+ *
+ * Runs after the filtered row model recomputes, so rows filtered out by
+ * column/global filters (or removed from the data) leave the selection
+ * instead of lingering as invisible selections. The pass only ever removes
+ * ids, so rows deselected by hand are never re-selected. It defaults to on
+ * for client-side tables and stays off under `manualFiltering` or
+ * `manualPagination`, where rows outside the current model may legitimately
+ * stay selected; `autoResetAll` and `autoPruneRowSelection` override.
+ *
+ * @example
+ * ```ts
+ * table_autoPruneRowSelection(table)
+ * ```
+ */
+export function table_autoPruneRowSelection<
+  TFeatures extends TableFeatures,
+  TData extends RowData,
+>(table: Table_Internal<TFeatures, TData>) {
+  const rowSelectionAtom = table.atoms.rowSelection
+  if (!rowSelectionAtom) return
+
+  if (!(
+    table.options.autoResetAll ??
+    table.options.autoPruneRowSelection ??
+    (!table.options.manualFiltering && !table.options.manualPagination)
+  )) {
+    return
+  }
+
+  const selection = rowSelectionAtom.get()
+  let hasSelectedRows = false
+  for (const id in selection) {
+    if (selection[id]) {
+      hasSelectedRows = true
+      break
+    }
+  }
+  if (!hasSelectedRows) return
+
+  const visibleRowsById = table.getPrePaginatedRowModel().rowsById
+
+  table_setRowSelection(table, (old) => {
+    let pruned: RowSelectionState | undefined
+    for (const id in old) {
+      if (old[id] && !hasOwn(visibleRowsById, id)) {
+        if (!pruned) {
+          pruned = Object.assign(makeObjectMap<true>(), old)
+        }
+        delete pruned[id]
+      }
+    }
+    return pruned ?? old
+  })
+}
+
 // Table APIs
 
 /**

@@ -13,6 +13,7 @@ import {
   row_getIsSomeSelected,
   row_getToggleSelectedHandler,
   row_toggleSelected,
+  table_autoPruneRowSelection,
   table_getFilteredSelectedRowModel,
   table_getGroupedSelectedRowModel,
   table_getIsAllPageRowsSelected,
@@ -110,6 +111,9 @@ export const rowSelectionFeature: TableFeature = {
 
   constructTableAPIs: (table) => {
     assignTableAPIs('rowSelectionFeature', table, {
+      table_autoPruneRowSelection: {
+        fn: () => table_autoPruneRowSelection(table),
+      },
       table_setRowSelection: {
         fn: (updater) => table_setRowSelection(table, updater),
       },
